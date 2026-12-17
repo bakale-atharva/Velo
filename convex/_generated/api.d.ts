@@ -53,6 +53,7 @@ import type * as mcp_auth from "../mcp/auth.js";
 import type * as mcp_client from "../mcp/client.js";
 import type * as mcp_endpoint from "../mcp/endpoint.js";
 import type * as mcp_issuer from "../mcp/issuer.js";
+import type * as mcp_oauth from "../mcp/oauth.js";
 import type * as mcp_protocol from "../mcp/protocol.js";
 import type * as mcp_registry from "../mcp/registry.js";
 import type * as mcp_token from "../mcp/token.js";
@@ -128,6 +129,7 @@ declare const fullApi: ApiFromModules<{
   "mcp/client": typeof mcp_client;
   "mcp/endpoint": typeof mcp_endpoint;
   "mcp/issuer": typeof mcp_issuer;
+  "mcp/oauth": typeof mcp_oauth;
   "mcp/protocol": typeof mcp_protocol;
   "mcp/registry": typeof mcp_registry;
   "mcp/token": typeof mcp_token;

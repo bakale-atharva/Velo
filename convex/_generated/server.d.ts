@@ -32,6 +32,8 @@ type Env = {
   readonly CONVEX_SITE_URL: string;
   readonly AGENT_JWT_JWKS: string | undefined;
   readonly AGENT_JWT_PRIVATE_KEY: string | undefined;
+  readonly CLERK_FRONTEND_API_URL: string | undefined;
+  readonly CLERK_SECRET_KEY: string | undefined;
   readonly CLERK_WEBHOOK_SIGNING_SECRET: string | undefined;
   readonly NVIDIA_API_KEY: string | undefined;
   readonly OPENROUTER_API_KEY: string | undefined;
