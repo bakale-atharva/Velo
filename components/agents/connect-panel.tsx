@@ -10,6 +10,8 @@ import type { Runtime } from "./agent-format";
 // Copy-ready setup for each MCP client, filled with this deployment's
 // endpoint. The key itself is never placed here: snippets read it from an
 // environment variable (or show a placeholder) so they're safe to share.
+// ChatGPT and the Claude app use the agent's own URL and sign in with
+// OAuth instead, so they need no key at all.
 
 /** The MCP endpoint lives on the Convex *site* host, not the cloud host. */
 export function mcpUrl(): string {
@@ -20,16 +22,45 @@ export function mcpUrl(): string {
   return `${site.replace(/\/$/, "")}/mcp`;
 }
 
-type Client = "claude-code" | "claude-desktop" | "openclaw";
+/** One agent's connector URL: takes OAuth logins as well as its keys. */
+export function agentMcpUrl(agentId: string): string {
+  return `${mcpUrl()}/agents/${agentId}`;
+}
+
+type Client = "chatgpt" | "claude-app" | "claude-code" | "claude-desktop" | "openclaw";
 
 const CLIENTS: { value: Client; label: string }[] = [
+  { value: "chatgpt", label: "ChatGPT" },
+  { value: "claude-app", label: "Claude app" },
   { value: "claude-code", label: "Claude Code" },
   { value: "claude-desktop", label: "Claude Desktop" },
   { value: "openclaw", label: "OpenClaw" },
 ];
 
+/** Clients that sign in with OAuth at the agent's URL rather than use a key. */
+const SIGNS_IN = new Set<Client>(["chatgpt", "claude-app"]);
+
+const SIGN_IN_NOTE =
+  "When it asks, sign in to Velo as a workspace admin and allow access. The connection then acts as this agent; disabling the agent cuts it off.";
+
 function steps(client: Client, url: string): { note: string; code: string }[] {
   switch (client) {
+    case "chatgpt":
+      return [
+        {
+          note: "In ChatGPT’s settings, add a custom connector (it may need Developer mode turned on) with this URL, and choose OAuth for authentication:",
+          code: url,
+        },
+        { note: SIGN_IN_NOTE, code: "Use Velo. Who am I?" },
+      ];
+    case "claude-app":
+      return [
+        {
+          note: "In Claude (claude.ai or the desktop app), open Settings → Connectors → Add custom connector and paste this URL:",
+          code: url,
+        },
+        { note: SIGN_IN_NOTE, code: "Use Velo. Who am I?" },
+      ];
     case "claude-code":
       return [
         { note: "Put the key in your shell profile:", code: "export VELO_API_KEY='velo_…'" },
@@ -50,7 +81,7 @@ function steps(client: Client, url: string): { note: string; code: string }[] {
     case "claude-desktop":
       return [
         {
-          note: "Add this to claude_desktop_config.json (Settings → Developer → Edit Config), then restart. The mcp-remote bridge is fetched by npx; Desktop's built-in connectors need OAuth, which Velo doesn't offer yet.",
+          note: "To connect with a key, add this to claude_desktop_config.json (Settings → Developer → Edit Config), then restart. The mcp-remote bridge is fetched by npx. To sign in instead, use the Claude app steps.",
           code: JSON.stringify(
             {
               mcpServers: {
@@ -111,12 +142,21 @@ const TEAM_PROMPT =
   "add it to the ENG team, give it its own API key, and assign it every open ENG issue labelled needs-review.";
 
 /**
- * How to connect this agent from Claude Code, Claude Desktop or OpenClaw.
- * A master also gets the step that lets it build its own team.
+ * How to connect this agent from ChatGPT, the Claude app, Claude Code,
+ * Claude Desktop or OpenClaw. A master also gets the step that lets it
+ * build its own team.
  */
-export function ConnectPanel({ runtime, isMaster }: { runtime: Runtime; isMaster: boolean }) {
+export function ConnectPanel({
+  agentId,
+  runtime,
+  isMaster,
+}: {
+  agentId: string;
+  runtime: Runtime;
+  isMaster: boolean;
+}) {
   const [client, setClient] = useState<Client>(runtime === "openclaw" ? "openclaw" : "claude-code");
-  const url = mcpUrl();
+  const url = SIGNS_IN.has(client) ? agentMcpUrl(agentId) : mcpUrl();
   const extra = isMaster
     ? {
         note: "Then let it build its team. It creates agents with create_agent, gives each its own key with create_agent_key, adds them to teams with add_team_member and hands them work with update_issue. Its agents are regular members and can’t create agents. Try:",
@@ -128,9 +168,11 @@ export function ConnectPanel({ runtime, isMaster }: { runtime: Runtime; isMaster
     <SettingsPanel
       title="Connect"
       description={
-        isMaster
-          ? "Make a key above, then point the agent at Velo’s MCP server. Replace velo_… with the key."
-          : "This agent was created by its master agent. Connect it with its own key (from above, or one its master made), the same way."
+        SIGNS_IN.has(client)
+          ? "No key needed: add this agent’s own URL as a connector and sign in. Only workspace admins can connect this way."
+          : isMaster
+            ? "Make a key above, then point the agent at Velo’s MCP server. Replace velo_… with the key."
+            : "This agent was created by its master agent. Connect it with its own key (from above, or one its master made), the same way."
       }
     >
       <div className="grid gap-5">
