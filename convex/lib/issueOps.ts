@@ -370,8 +370,16 @@ export async function createIssue(
     await loadCycleForIssue(ctx, team, cycleId);
   }
 
-  // Reading and bumping the counter in one mutation keeps numbers sequential.
-  const number = team.nextIssueNumber;
+  // The next number follows the team's highest one (archived issues keep
+  // theirs), so deleting the newest issue frees its number. Reading the top
+  // issue in this mutation makes two creates at once conflict and retry
+  // rather than share a number. The counter is kept in step but not read.
+  const top = await ctx.db
+    .query("issues")
+    .withIndex("by_teamId_and_number", (q) => q.eq("teamId", team._id))
+    .order("desc")
+    .first();
+  const number = (top?.number ?? 0) + 1;
   await ctx.db.patch("teams", team._id, { nextIssueNumber: number + 1 });
 
   const issueId = await ctx.db.insert("issues", {
