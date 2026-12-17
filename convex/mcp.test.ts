@@ -407,8 +407,9 @@ describe("MCP tools", () => {
       targetDate: "2027-01-15",
     });
     expect(project).toMatchObject({ name: "Launch", targetDate: "2027-01-15", progress: 0 });
-    const cycle = await ok(lead, "create_cycle", { team: "ENG", starts: "2026-12-01", ends: "2026-12-15" });
-    expect(cycle).toMatchObject({ starts: "2026-12-01", ends: "2026-12-15", number: 1 });
+    // Far enough ahead that the cycle hasn't ended when the suite runs.
+    const cycle = await ok(lead, "create_cycle", { team: "ENG", starts: "2099-12-01", ends: "2099-12-15" });
+    expect(cycle).toMatchObject({ starts: "2099-12-01", ends: "2099-12-15", number: 1 });
 
     await ok(lead, "create_issue", { team: "ENG", title: "Ship it", project: "launch", cycle: "1" });
     expect((await ok(lead, "project_issues", { project: "Launch" })).issues).toHaveLength(1);

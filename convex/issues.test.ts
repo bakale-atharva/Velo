@@ -236,6 +236,26 @@ describe("issues", () => {
     expect(made).toEqual(["ENG-1", "ENG-2", "OPS-1", "ENG-3"]);
   });
 
+  test("deleting the newest issue frees its number", async () => {
+    const { adminA } = await setup();
+    const { teamId } = await createTeam(adminA, "ENG");
+    for (const title of ["A", "B"]) await adminA.mutation(api.issues.create, { teamId, title });
+    const newest = await adminA.mutation(api.issues.create, { teamId, title: "C" });
+    expect(newest.identifier).toBe("ENG-3");
+    await adminA.mutation(api.issues.remove, { issueId: newest.issueId });
+    expect((await adminA.mutation(api.issues.create, { teamId, title: "D" })).identifier).toBe("ENG-3");
+  });
+
+  test("deleting a middle issue leaves a gap; numbering continues from the top", async () => {
+    const { adminA } = await setup();
+    const { teamId } = await createTeam(adminA, "ENG");
+    await adminA.mutation(api.issues.create, { teamId, title: "A" });
+    const middle = await adminA.mutation(api.issues.create, { teamId, title: "B" });
+    await adminA.mutation(api.issues.create, { teamId, title: "C" });
+    await adminA.mutation(api.issues.remove, { issueId: middle.issueId });
+    expect((await adminA.mutation(api.issues.create, { teamId, title: "D" })).identifier).toBe("ENG-4");
+  });
+
   test("a new issue starts in the first unstarted state, at the column's end", async () => {
     const { adminA, memberA } = await setup();
     const { teamId, state } = await createTeam(adminA);
@@ -547,7 +567,7 @@ describe("issues", () => {
         .take(10),
     }));
     expect(leftovers).toEqual({ comments: [], activities: [] });
-    // Numbers are never reused.
+    // The deleted ENG-1 leaves a gap; the archived ENG-3 keeps its number.
     expect((await memberA.mutation(api.issues.create, { teamId, title: "N" })).identifier).toBe(
       "ENG-4",
     );
