@@ -1,16 +1,27 @@
 /// <reference types="vite/client" />
 import rateLimiterTest from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { hashKey } from "./agentKeys";
 import type { AgentClient } from "./mcp/client";
+import { verifyOAuthToken } from "./mcp/oauth";
 import { handleMcp, SUPPORTED_VERSIONS } from "./mcp/protocol";
 import { ALL_TOOLS } from "./mcp/tools";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+
+// Clerk is the only thing faked: OAuth tests choose what it says a token is.
+vi.mock("./mcp/oauth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./mcp/oauth")>()),
+  verifyOAuthToken: vi.fn(),
+}));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.mocked(verifyOAuthToken).mockReset();
+});
 
 const ORG_A = "org_a";
 const ORG_B = "org_b";
@@ -407,8 +418,9 @@ describe("MCP tools", () => {
       targetDate: "2027-01-15",
     });
     expect(project).toMatchObject({ name: "Launch", targetDate: "2027-01-15", progress: 0 });
-    const cycle = await ok(lead, "create_cycle", { team: "ENG", starts: "2026-12-01", ends: "2026-12-15" });
-    expect(cycle).toMatchObject({ starts: "2026-12-01", ends: "2026-12-15", number: 1 });
+    // Far enough ahead that the cycle hasn't ended when the suite runs.
+    const cycle = await ok(lead, "create_cycle", { team: "ENG", starts: "2099-12-01", ends: "2099-12-15" });
+    expect(cycle).toMatchObject({ starts: "2099-12-01", ends: "2099-12-15", number: 1 });
 
     await ok(lead, "create_issue", { team: "ENG", title: "Ship it", project: "launch", cycle: "1" });
     expect((await ok(lead, "project_issues", { project: "Launch" })).issues).toHaveLength(1);
@@ -477,5 +489,88 @@ describe("MCP door", () => {
       ok: false,
       reason: "INVALID_KEY",
     });
+  });
+
+  test("on an agent's URL, a key only works for that agent", async () => {
+    const { t, adminA, leadId } = await setup();
+    const otherId = await adminA.mutation(api.agents.create, { name: "Other", runtime: "claude" });
+    const { key } = await adminA.action(api.agentKeys.create, { agentId: leadId, label: "test" });
+    const keyHash = await hashKey(key);
+    expect((await t.mutation(internal.mcp.auth.authenticate, { keyHash, agentId: leadId })).ok).toBe(true);
+    expect(await t.mutation(internal.mcp.auth.authenticate, { keyHash, agentId: otherId })).toEqual({
+      ok: false,
+      reason: "INVALID_KEY",
+    });
+  });
+
+  test("OAuth: only a person who manages the agent may act as it", async () => {
+    const { t, adminA, leadId, leadUserId } = await setup();
+    await join(t, ORG_A, "member_a");
+    const oauth = (clerkUserId: string, agentId: string = leadId) =>
+      t.mutation(internal.mcp.auth.authenticateOAuth, { agentId, clerkUserId });
+
+    expect(await oauth("admin_a")).toMatchObject({
+      ok: true,
+      caller: { userId: leadUserId, orgId: ORG_A, role: "admin", agentId: leadId, agentName: "Lead" },
+    });
+    expect(await oauth("member_a")).toEqual({ ok: false, reason: "FORBIDDEN" });
+    // An admin of another workspace, and the agent itself, aren't people of this one.
+    expect(await oauth("admin_b")).toEqual({ ok: false, reason: "FORBIDDEN" });
+    expect(await oauth(leadUserId)).toEqual({ ok: false, reason: "FORBIDDEN" });
+    expect(await oauth("admin_a", "not-an-id")).toEqual({ ok: false, reason: "UNKNOWN_AGENT" });
+
+    await adminA.mutation(api.agents.disable, { agentId: leadId });
+    expect(await oauth("admin_a")).toEqual({ ok: false, reason: "UNKNOWN_AGENT" });
+    await adminA.mutation(api.agents.enable, { agentId: leadId });
+    expect((await oauth("admin_a")).ok).toBe(true);
+  });
+
+  test("an agent's URL tells clients where to log in", async () => {
+    const { t, leadId } = await setup();
+    vi.stubEnv("CONVEX_SITE_URL", "https://velo.example");
+    vi.stubEnv("CLERK_FRONTEND_API_URL", "https://clerk.velo.example/");
+
+    const missing = await t.fetch(`/mcp/agents/${leadId}`, { method: "POST", body: "{}" });
+    expect(missing.status).toBe(401);
+    expect(missing.headers.get("WWW-Authenticate")).toContain(
+      `resource_metadata="https://velo.example/.well-known/oauth-protected-resource/mcp/agents/${leadId}"`,
+    );
+    expect((await t.fetch(`/mcp/agents/${leadId}`, { method: "GET" })).status).toBe(405);
+
+    const metadata = await t.fetch(`/.well-known/oauth-protected-resource/mcp/agents/${leadId}`);
+    expect(metadata.status).toBe(200);
+    expect(metadata.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(await metadata.json()).toMatchObject({
+      resource: `https://velo.example/mcp/agents/${leadId}`,
+      authorization_servers: ["https://clerk.velo.example"],
+    });
+    expect((await t.fetch("/.well-known/oauth-protected-resource/elsewhere")).status).toBe(404);
+  });
+
+  test("OAuth tokens are checked against the agent's URL", async () => {
+    const { t, leadId } = await setup();
+    await join(t, ORG_A, "member_a");
+    vi.stubEnv("CONVEX_SITE_URL", "https://velo.example");
+    vi.stubEnv("AGENT_JWT_PRIVATE_KEY", "{}");
+    vi.stubEnv("AGENT_JWT_JWKS", "data:,{}");
+    vi.stubEnv("CLERK_SECRET_KEY", "sk_test");
+    const post = () =>
+      t.fetch(`/mcp/agents/${leadId}`, {
+        method: "POST",
+        headers: { Authorization: "Bearer oat_token" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      });
+
+    vi.mocked(verifyOAuthToken).mockResolvedValue({ ok: false, reason: "INVALID" });
+    const invalid = await post();
+    expect(invalid.status).toBe(401);
+    expect(invalid.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
+    expect(verifyOAuthToken).toHaveBeenCalledWith("oat_token", `https://velo.example/mcp/agents/${leadId}`);
+
+    vi.mocked(verifyOAuthToken).mockResolvedValue({ ok: false, reason: "UNAVAILABLE" });
+    expect((await post()).status).toBe(503);
+
+    vi.mocked(verifyOAuthToken).mockResolvedValue({ ok: true, clerkUserId: "member_a" });
+    expect((await post()).status).toBe(403);
   });
 });

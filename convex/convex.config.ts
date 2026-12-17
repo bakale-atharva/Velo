@@ -16,6 +16,12 @@ const app = defineApp({
     // The private key as a JWK (secret), and the public key set as a data URI.
     AGENT_JWT_PRIVATE_KEY: v.optional(v.string()),
     AGENT_JWT_JWKS: v.optional(v.string()),
+    // Clerk secret key (sk_...): verifies the OAuth tokens MCP clients such
+    // as ChatGPT and Claude send to an agent's connector URL.
+    CLERK_SECRET_KEY: v.optional(v.string()),
+    // Clerk Frontend API URL; also read by auth.config.ts. Here it names the
+    // OAuth server in the MCP connector's metadata.
+    CLERK_FRONTEND_API_URL: v.optional(v.string()),
     // Priority workspaces: Clerk org ids, comma-separated, that get the top
     // plan whatever their subscription says (convex/lib/entitlements.ts).
     PRIORITY_ORG_IDS: v.optional(v.string()),

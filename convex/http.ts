@@ -2,7 +2,13 @@ import { verifyWebhook } from "@clerk/backend/webhooks";
 import { httpRouter } from "convex/server";
 import { internal } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
-import { mcpNotAllowed, mcpPost } from "./mcp/endpoint";
+import {
+  mcpAgentPost,
+  mcpNotAllowed,
+  mcpPost,
+  resourceMetadata,
+  resourceMetadataOptions,
+} from "./mcp/endpoint";
 
 const http = httpRouter();
 
@@ -10,6 +16,22 @@ const http = httpRouter();
 http.route({ path: "/mcp", method: "POST", handler: mcpPost });
 http.route({ path: "/mcp", method: "GET", handler: mcpNotAllowed });
 http.route({ path: "/mcp", method: "DELETE", handler: mcpNotAllowed });
+
+// One agent's connector URL, which also takes Clerk OAuth logins.
+http.route({ pathPrefix: "/mcp/agents/", method: "POST", handler: mcpAgentPost });
+http.route({ pathPrefix: "/mcp/agents/", method: "GET", handler: mcpNotAllowed });
+http.route({ pathPrefix: "/mcp/agents/", method: "DELETE", handler: mcpNotAllowed });
+// Where those clients read how to log in (RFC 9728).
+http.route({
+  pathPrefix: "/.well-known/oauth-protected-resource/",
+  method: "GET",
+  handler: resourceMetadata,
+});
+http.route({
+  pathPrefix: "/.well-known/oauth-protected-resource/",
+  method: "OPTIONS",
+  handler: resourceMetadataOptions,
+});
 
 http.route({
   path: "/clerk-webhook",
