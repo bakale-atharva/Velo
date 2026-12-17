@@ -104,6 +104,40 @@ describe("issue renumbering", () => {
     expect(audit[0]).toMatchObject({ orgId: ORG, targetId: core.teamId, metadata: { renamed: "3" } });
   });
 
+  test("follows the identifiers people see, oldest first where two share one", async () => {
+    const { t, admin } = await setup();
+    const core = await team(admin, "CORE", 5);
+    await admin.mutation(api.issues.archive, { issueId: core.ids[0] });
+    // As found in a real workspace: identifiers edited by hand, so they no
+    // longer match `number`; one identifier used twice; one number shared.
+    await t.run(async (ctx) => {
+      const set = (i: number, number: number, identifier: string) =>
+        ctx.db.patch("issues", core.ids[i], { number, identifier });
+      await set(0, 1, "CORE-1"); // archived, older
+      await set(1, 20, "CORE-1"); // live, newer, same identifier
+      await set(2, 9, "CORE-3");
+      await set(3, 9, "CORE-2"); // shares number 9
+      await set(4, 30, "CORE-30");
+    });
+
+    await migrate(t, false);
+
+    expect(await identifiers(t, core.teamId)).toEqual([
+      ["CORE-1", "CORE 1"],
+      ["CORE-2", "CORE 2"],
+      ["CORE-3", "CORE 4"],
+      ["CORE-4", "CORE 3"],
+      ["CORE-5", "CORE 5"],
+    ]);
+    const issues = await t.run(async (ctx) =>
+      (await ctx.db.query("issues").take(100)).map((i) => i.identifier === `CORE-${i.number}`),
+    );
+    expect(issues.every(Boolean)).toBe(true);
+    expect((await admin.mutation(api.issues.create, { teamId: core.teamId, title: "new" })).identifier).toBe(
+      "CORE-6",
+    );
+  });
+
   test("a dry run changes nothing", async () => {
     const { t, admin } = await setup();
     const core = await team(admin, "CORE", 3);
